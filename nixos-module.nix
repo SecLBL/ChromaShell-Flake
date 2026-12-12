@@ -136,6 +136,11 @@ CHROMASHELL_EOF
     ##########################################################################
     (mkIf cfg.audio.enable {
       security.rtkit.enable = mkDefault true;
+      # pipewire + pulse + wireplumber + both chromashell-audio chain processes
+      # request RT at the same instant on login; rtkit's default burst limit
+      # (25 actions / 20 s per user) then denies the later data loops, which
+      # run as SCHED_OTHER and xrun (crackling MixBus/general chain).
+      security.rtkit.args = mkDefault [ "--actions-burst-sec=10" "--actions-per-burst-max=200" ];
       services.pipewire = {
         enable            = mkDefault true;
         alsa.enable       = mkDefault true;
