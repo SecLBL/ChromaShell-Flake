@@ -6,9 +6,10 @@ let
   inherit (lib) mkIf;
   cfg = config.programs.chromashell;
 
-  # ponytail: upstream bug (0.5.6) — the latency-reduce path pops 1 sample
-  # per channel instead of frame_size, so latency added on underruns never
-  # drains again. Drop once upstream fixes it.
+  # Upstream (0.5.6) adds 10 ms latency per underrun and "reduces" it by
+  # 1 sample per ~10 s, so it never drains. Patched: once processing is
+  # fast again (~100 cycles, rtf < 0.5) all added latency is dropped at once.
+  # ponytail: recheck on deepfilternet bumps, drop when upstream fixes it.
   deepfilternet = pkgs.deepfilternet.overrideAttrs (o: {
     patches = (o.patches or [ ]) ++ [ ../patches/deepfilter-ladspa-drain-latency.patch ];
   });

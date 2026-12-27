@@ -1,13 +1,54 @@
---- a/ladspa/src/lib.rs	2026-12-27 20:35:26.293891777 +0100
-+++ b/ladspa/src/lib.rs	2026-12-27 20:35:26.309605824 +0100
-@@ -469,8 +469,8 @@
-                 if o_q[0].len() < self.frame_size {
-                     false
-                 } else {
+--- a/ladspa/src/lib.rs	2026-12-27 21:04:26.012590147 +0100
++++ b/ladspa/src/lib.rs	2026-12-27 21:04:26.028519155 +0100
+@@ -458,32 +458,31 @@
+                     o_ch.push_back(0f32)
+                 }
+             }
+-        } else if self.t_proc_change > 10 * self.sr / self.frame_size
++        } else if self.t_proc_change > self.sr / self.frame_size
+             && rtf < 0.5
+             && self.proc_delay
+-                >= self.frame_size * (1 + self.control_hist.min_buffer_frames as usize)
++                > self.frame_size * (1 + self.control_hist.min_buffer_frames as usize)
+         {
+-            // Reduce delay again
+-            let dropped_samples = {
++            // Load is gone: drop all latency added by underruns at once
++            // (upstream reduced it by one frame per ~10 s and dropped only
++            // 1 sample per channel, so it effectively never drained).
++            let target = self.frame_size * (1 + self.control_hist.min_buffer_frames as usize);
++            let dropped = {
+                 let o_q = &mut self.o_rx.lock().unwrap();
+-                if o_q[0].len() < self.frame_size {
+-                    false
+-                } else {
 -                    for o_q_ch in o_q.iter_mut().take(self.frame_size) {
 -                        o_q_ch.pop_front().unwrap();
-+                    for o_q_ch in o_q.iter_mut() {
-+                        o_q_ch.drain(..self.frame_size);
-                     }
-                     true
+-                    }
+-                    true
++                let n = (self.proc_delay - target).min(o_q[0].len());
++                for o_q_ch in o_q.iter_mut() {
++                    o_q_ch.drain(..n);
                  }
++                n
+             };
+-            if dropped_samples {
+-                self.proc_delay -= self.frame_size;
+-                self.t_proc_change = 0;
+-                log::info!(
+-                    "DF {} | Decreasing processing latency to {:.1}ms",
+-                    self.id,
+-                    self.proc_delay as f32 * 1000. / self.sr as f32
+-                );
+-            }
++            self.proc_delay -= dropped;
++            self.t_proc_change = 0;
++            log::info!(
++                "DF {} | Dropped {:.1}ms of processing latency, now {:.1}ms",
++                self.id,
++                dropped as f32 * 1000. / self.sr as f32,
++                self.proc_delay as f32 * 1000. / self.sr as f32
++            );
+         }
+         self.t_proc_change += 1;
+     }
