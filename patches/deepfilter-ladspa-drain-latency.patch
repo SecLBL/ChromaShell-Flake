@@ -1,24 +1,49 @@
---- a/ladspa/src/lib.rs	2026-12-27 21:04:26.012590147 +0100
-+++ b/ladspa/src/lib.rs	2026-12-27 21:04:26.028519155 +0100
-@@ -458,32 +458,31 @@
+--- a/ladspa/src/lib.rs	2026-12-27 21:42:05.456512422 +0100
++++ b/ladspa/src/lib.rs	2026-12-27 21:42:05.476546089 +0100
+@@ -57,6 +57,7 @@
+     frame_size: usize,
+     proc_delay: usize,
+     t_proc_change: usize,
++    min_fill: usize,
+     sleep_duration: Duration,
+     control_hist: DfControlHistory,
+     _h: JoinHandle<()>, // Worker thread handle
+@@ -246,6 +247,7 @@
+             frame_size,
+             proc_delay,
+             t_proc_change: 0,
++            min_fill: usize::MAX,
+             sleep_duration,
+             control_hist: hist,
+             _h: worker_handle,
+@@ -425,6 +427,7 @@
+                             *o = o_q_ch.pop_front().unwrap();
+                         }
+                     }
++                    self.min_fill = self.min_fill.min(o_q[0].len());
+                     break 'outer;
+                 }
+             }
+@@ -448,6 +451,7 @@
+             }
+             self.proc_delay += self.frame_size;
+             self.t_proc_change = 0;
++            self.min_fill = usize::MAX;
+             log::info!(
+                 "DF {} | Increasing processing latency to {:.1}ms",
+                 self.id,
+@@ -458,32 +462,25 @@
                      o_ch.push_back(0f32)
                  }
              }
 -        } else if self.t_proc_change > 10 * self.sr / self.frame_size
-+        } else if self.t_proc_change > self.sr / self.frame_size
-             && rtf < 0.5
-             && self.proc_delay
+-            && rtf < 0.5
+-            && self.proc_delay
 -                >= self.frame_size * (1 + self.control_hist.min_buffer_frames as usize)
-+                > self.frame_size * (1 + self.control_hist.min_buffer_frames as usize)
-         {
+-        {
 -            // Reduce delay again
 -            let dropped_samples = {
-+            // Load is gone: drop all latency added by underruns at once
-+            // (upstream reduced it by one frame per ~10 s and dropped only
-+            // 1 sample per channel, so it effectively never drained).
-+            let target = self.frame_size * (1 + self.control_hist.min_buffer_frames as usize);
-+            let dropped = {
-                 let o_q = &mut self.o_rx.lock().unwrap();
+-                let o_q = &mut self.o_rx.lock().unwrap();
 -                if o_q[0].len() < self.frame_size {
 -                    false
 -                } else {
@@ -26,29 +51,31 @@
 -                        o_q_ch.pop_front().unwrap();
 -                    }
 -                    true
-+                let n = (self.proc_delay - target).min(o_q[0].len());
-+                for o_q_ch in o_q.iter_mut() {
++        } else if self.t_proc_change > self.sr / self.frame_size {
++            // Jitter-buffer trim: samples that stayed queued during a whole
++            // underrun-free window were never needed. Drop them at once,
++            // keeping two frames (20 ms) of margin. (Upstream removed 1 sample per
++            // ~10 s, so latency added under load effectively never drained.)
++            let n = self.min_fill.saturating_sub(2 * self.frame_size);
++            if n > 0 {
++                for o_q_ch in self.o_rx.lock().unwrap().iter_mut() {
 +                    o_q_ch.drain(..n);
                  }
-+                n
-             };
+-            };
 -            if dropped_samples {
 -                self.proc_delay -= self.frame_size;
 -                self.t_proc_change = 0;
--                log::info!(
++                self.proc_delay = self.proc_delay.saturating_sub(n);
+                 log::info!(
 -                    "DF {} | Decreasing processing latency to {:.1}ms",
--                    self.id,
++                    "DF {} | Dropped {:.1}ms of unneeded latency",
+                     self.id,
 -                    self.proc_delay as f32 * 1000. / self.sr as f32
--                );
--            }
-+            self.proc_delay -= dropped;
++                    n as f32 * 1000. / self.sr as f32
+                 );
+             }
 +            self.t_proc_change = 0;
-+            log::info!(
-+                "DF {} | Dropped {:.1}ms of processing latency, now {:.1}ms",
-+                self.id,
-+                dropped as f32 * 1000. / self.sr as f32,
-+                self.proc_delay as f32 * 1000. / self.sr as f32
-+            );
++            self.min_fill = usize::MAX;
          }
          self.t_proc_change += 1;
      }
