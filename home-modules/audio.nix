@@ -6,6 +6,13 @@ let
   inherit (lib) mkIf;
   cfg = config.programs.chromashell;
 
+  # ponytail: upstream bug (0.5.6) — the latency-reduce path pops 1 sample
+  # per channel instead of frame_size, so latency added on underruns never
+  # drains again. Drop once upstream fixes it.
+  deepfilternet = pkgs.deepfilternet.overrideAttrs (o: {
+    patches = (o.patches or [ ]) ++ [ ../patches/deepfilter-ladspa-drain-latency.patch ];
+  });
+
   audioPath = lib.makeBinPath [
     pkgs.pipewire
     pkgs.jq
@@ -38,10 +45,15 @@ in
         Type        = "simple";
         ExecStart   = "${config.xdg.configHome}/chromashell/audio/start-audio.sh";
         Restart     = "on-failure";
+        # DeepFilterNet's worker thread is plain SCHED_OTHER (only the data
+        # loops get RT). Under full CPU load from app.slice it starves, each
+        # underrun adds 10 ms of latency. session.slice (like pipewire) gets
+        # its own CPU share next to app.slice.
+        Slice       = "session.slice";
         RestartSec  = "3s";
         Environment = [
           "PATH=${audioPath}"
-          "LADSPA_PATH=${pkgs.deepfilternet}/lib/ladspa"
+          "LADSPA_PATH=${deepfilternet}/lib/ladspa"
           "LV2_PATH=${pkgs.lsp-plugins}/lib/lv2:${pkgs.x42-plugins}/lib/lv2"
         ];
         StandardOutput = "journal";

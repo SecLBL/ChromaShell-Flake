@@ -1,0 +1,13 @@
+--- a/ladspa/src/lib.rs	2026-12-27 20:35:26.293891777 +0100
++++ b/ladspa/src/lib.rs	2026-12-27 20:35:26.309605824 +0100
+@@ -469,8 +469,8 @@
+                 if o_q[0].len() < self.frame_size {
+                     false
+                 } else {
+-                    for o_q_ch in o_q.iter_mut().take(self.frame_size) {
+-                        o_q_ch.pop_front().unwrap();
++                    for o_q_ch in o_q.iter_mut() {
++                        o_q_ch.drain(..self.frame_size);
+                     }
+                     true
+                 }
